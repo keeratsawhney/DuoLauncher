@@ -119,12 +119,14 @@ fun decodeLayoutBackup(raw: String, currentApps: List<AppEntry>, currentProfiles
     importedFolders.forEach { folder ->
         require(isFolderId(folder.id) && folder.title.isNotBlank() && folder.appIds.size >= 2)
         require(folder.appIds.none(::isReservedFolderId))
-        require((rawSlots + rawLeadingSlots).count(folder.id::equals) == 1)
     }
     val dockArray = root.getJSONArray("dock")
     require(dockArray.length() == 4)
     val rawDock = List(4) { index -> if (dockArray.isNull(index)) null else dockArray.getString(index) }
-    val surfaceApps = (rawSlots + rawLeadingSlots).filterNotNull().filterNot(::isReservedFolderId) + rawDock.filterNotNull() +
+    importedFolders.forEach { folder ->
+        require((rawSlots + rawLeadingSlots + rawDock).count(folder.id::equals) == 1)
+    }
+    val surfaceApps = (rawSlots + rawLeadingSlots + rawDock).filterNotNull().filterNot(::isReservedFolderId) +
         importedFolders.flatMap(FolderEntry::appIds)
     require(surfaceApps.distinct().size == surfaceApps.size) { "An app shortcut appears more than once" }
     val folderResults = importedFolders.associate { folder -> folder.id to folder.copy(appIds = folder.appIds.mapNotNull(::importedApp)) }
@@ -141,7 +143,12 @@ fun decodeLayoutBackup(raw: String, currentApps: List<AppEntry>, currentProfiles
             ?: error("Orphan folder reference")
         else -> importedApp(value)
     } }
-    val dock = rawDock.map { value -> value?.also { require(!isReservedFolderId(it)) }?.let(::importedApp) }
+    val dock = rawDock.map { value -> when {
+        value == null -> null
+        isReservedFolderId(value) -> folderResults[value]?.let { folder -> when (folder.appIds.size) { 0 -> null; 1 -> folder.appIds.single(); else -> folder.id } }
+            ?: error("Orphan folder reference")
+        else -> importedApp(value)
+    } }
     var layout = HomeLayout(slots.dropLastWhile { it == null }, dock, folders = folders, leadingSlots = leadingSlots)
     val profileSerials = currentProfiles.mapTo(mutableSetOf(), AppProfile::userSerial)
     val profileIssues = linkedSetOf<String>()
@@ -188,7 +195,7 @@ fun decodeLayoutBackup(raw: String, currentApps: List<AppEntry>, currentProfiles
     val verticalStatus = root.strictBoolean("verticalStatus")
     return LayoutImportPreview(layout, missing.toList(), profileIssues.toList(),
         appCount = (slots + leadingSlots).count { it != null && !isReservedFolderId(it) } +
-            dock.count { it != null } + folders.sumOf { it.appIds.size },
+            dock.count { it != null && !isReservedFolderId(it) } + folders.sumOf { it.appIds.size },
         folderCount = folders.size, widgetCount = layout.widgetPlacements.size,
         compact = compact, expanded = expanded, labels = labels, googleSearch = googleSearch, verticalStatus = verticalStatus)
 }

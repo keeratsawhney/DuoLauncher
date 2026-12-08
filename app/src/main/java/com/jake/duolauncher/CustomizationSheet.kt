@@ -114,6 +114,7 @@ internal fun CustomizationSheet(state: LauncherState, initiallyWide: Boolean, mo
                     SettingsSwitch("Show app names", state.labels, model::setLabels, "label-switch")
                     SettingsSwitch("Show status at upper right", state.verticalStatus, model::setVerticalStatus, "status-switch")
                     SettingsSwitch("Search button opens Google", state.googleSearch, model::setGoogleSearch, "google-search-switch")
+                    NotificationDotSettings()
                     Text("All apps always keeps local app search.", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("Swipe sideways anywhere on Home to change pages. Swipe down for notifications or quick settings.",
@@ -245,6 +246,8 @@ private fun HelpSection(icon: ImageVector, title: String, detail: String) {
     if (!p.dockAlignToGrid) CustomizationSlider("Dock height on screen", "${(p.dockPosition * 100).toInt()}%", p.dockPosition, .25f.. .75f) { model.setPreset(wide, p.copy(dockPosition = it)) }
     TextButton(onClick = { model.setPreset(wide, LayoutPreset()) }, Modifier.fillMaxWidth()) { Text("Reset this layout") }
     HorizontalDivider(Modifier.padding(vertical = 6.dp))
+    IconPackSettings(state.iconPack, model::setIconPack)
+    HorizontalDivider(Modifier.padding(vertical = 6.dp))
     Text("Widgets · Page ${homePage + 1}", style = MaterialTheme.typography.titleMedium)
     state.widgetPlacements.filter { it.page == homePage || (wide && it.page == -1) }.forEach { placement ->
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -266,4 +269,57 @@ private fun HelpSection(icon: ImageVector, title: String, detail: String) {
     range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
     Column { Row { Text(label, Modifier.weight(1f)); Text(valueLabel, color = MaterialTheme.colorScheme.primary) }
         Slider(value, onChange, valueRange = range, modifier = Modifier.semantics { contentDescription = label }) }
+}
+
+@Composable private fun IconPackSettings(selected: String, onSelect: (String) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var packs by remember { mutableStateOf<List<IconPackInfo>?>(null) }
+    LaunchedEffect(Unit) {
+        packs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { installedIconPacks(context) }
+    }
+    Text("Icon pack", style = MaterialTheme.typography.titleMedium)
+    val list = packs
+    when {
+        list == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        list.isEmpty() -> Text("No icon packs installed. Install any Nova/ADW-compatible pack from the Play Store, then come back here.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else -> {
+            IconPackRow("System icons", selected.isBlank()) { onSelect("") }
+            list.forEach { pack -> IconPackRow(pack.label, pack.packageName == selected) { onSelect(pack.packageName) } }
+            if (selected.isNotBlank() && list.none { it.packageName == selected })
+                Text("The chosen pack is no longer installed, so system icons are shown.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable private fun IconPackRow(label: String, chosen: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+        .then(Modifier.semantics { contentDescription = label }), verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(chosen, onClick)
+        Text(label, Modifier.weight(1f))
+    }
+}
+
+@Composable private fun NotificationDotSettings() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val connected by NotificationDots.connected.collectAsState()
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var granted by remember { mutableStateOf(NotificationDots.isGranted(context)) }
+    DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) granted = NotificationDots.isGranted(context)
+        }
+        lifecycle.lifecycle.addObserver(observer)
+        onDispose { lifecycle.lifecycle.removeObserver(observer) }
+    }
+    HorizontalDivider(Modifier.padding(vertical = 6.dp))
+    Text("Notification dots", style = MaterialTheme.typography.titleMedium)
+    Text(if (granted || connected) "On. Apps with unread notifications show a dot. Turn it off in Android’s notification access settings."
+        else "Show a dot on apps with unread notifications. Android asks you to allow notification access. Duo only checks which apps have notifications; it doesn’t keep or share their content. If the switch is greyed out, open Duo Launcher’s App info → ⋮ → Allow restricted settings first.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    OutlinedButton(onClick = { NotificationDots.openSettings(context) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .testTag("notification-dots-setup")) {
+        Text(if (granted || connected) "Notification access settings" else "Turn on notification dots")
+    }
 }

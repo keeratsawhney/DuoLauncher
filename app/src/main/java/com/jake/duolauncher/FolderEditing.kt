@@ -66,11 +66,15 @@ fun removeAppFromFolder(layout: HomeLayout, folderId: String, appId: String, tar
     val folder = layout.folder(folderId) ?: return layout
     if (appId !in folder.appIds || target is DropTarget.Widget || target is DropTarget.Library) return layout
     val folderCell = layout.indexOfShortcut(folderId)
+    val folderDockSlot = layout.dock.indexOf(folderId).takeIf { it >= 0 }
     val remaining = folder.appIds.filterNot(appId::equals)
     var next = when (remaining.size) {
         0 -> layout.withoutShortcut(folderId).copy(folders = layout.folders.filterNot { it.id == folderId })
-        1 -> (folderCell?.let { layout.withSlot(it, remaining.single()) } ?: layout)
-            .copy(folders = layout.folders.filterNot { it.id == folderId })
+        1 -> when {
+            folderCell != null -> layout.withSlot(folderCell, remaining.single())
+            folderDockSlot != null -> layout.copy(dock = layout.dock.mapIndexed { i, id -> if (i == folderDockSlot) remaining.single() else id })
+            else -> layout
+        }.copy(folders = layout.folders.filterNot { it.id == folderId })
         else -> layout.copy(folders = layout.folders.map { if (it.id == folderId) it.copy(appIds = remaining) else it })
     }
     if (target == DropTarget.Remove) return next

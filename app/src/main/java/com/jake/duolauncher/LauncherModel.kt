@@ -55,6 +55,7 @@ data class LauncherState(
     val expanded: LayoutPreset = LayoutPreset(),
     val labels: Boolean = true,
     val verticalStatus: Boolean = true,
+    val iconPack: String = "",
     val loading: Boolean = true,
     val error: String? = null,
 ) {
@@ -73,6 +74,9 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
     private val launcherApps = application.getSystemService(LauncherApps::class.java)
     private val userManager = application.getSystemService(UserManager::class.java)
     private val appCatalogPrefs = application.getSharedPreferences("app_catalog", 0)
+    private val iconPackPrefs = application.getSharedPreferences("icon_pack", 0)
+    // Accessed only in the serialized IO refresh.
+    private var loadedIconPack: IconPack? = null
     private val legacyRaw = prefs.getString("state", null)
     private val sourceSchema = runCatching { JSONObject(legacyRaw ?: "{}").optInt("schema", 1) }.getOrDefault(1)
     private var needsMigration = sourceSchema < 2
@@ -113,7 +117,16 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    init { launcherApps.registerCallback(callback); refresh() }
+    init {
+        mutable.update { it.copy(iconPack = iconPackPrefs.getString("package", "") ?: "") }
+        launcherApps.registerCallback(callback); refresh()
+    }
+
+    fun setIconPack(packageName: String) {
+        iconPackPrefs.edit().putString("package", packageName).apply()
+        mutable.update { it.copy(iconPack = packageName) }
+        refresh()
+    }
 
     fun refresh(invalidatedPackage: String? = null, user: UserHandle = Process.myUserHandle()) {
         invalidatedPackage?.let { invalidatedPackages += userManager.getSerialNumberForUser(user) to it }
@@ -125,17 +138,27 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
         invalidatedPackages.clear()
         removedPackages.clear()
         val resources = getApplication<Application>().resources
-        val configuration = resources.configuration.let { "${it.densityDpi}|${it.locales.toLanguageTags()}|${it.uiMode}" }
+        val iconPackName = mutable.value.iconPack
+        val iconDensity = resources.displayMetrics.densityDpi
+        val configuration = resources.configuration.let { "${it.densityDpi}|${it.locales.toLanguageTags()}|${it.uiMode}|$iconPackName" }
         viewModelScope.launch {
             try {
                 val apps = withContext(Dispatchers.IO) {
                     if (configuration != iconConfiguration) { iconCache.clear(); iconConfiguration = configuration }
+                    if (iconPackName.isNotBlank() && invalidated.any { it.second == iconPackName }) {
+                        // The selected pack was updated or removed: reload it and re-theme every icon.
+                        loadedIconPack = null; iconCache.clear()
+                    }
                     iconCache.keys.removeAll { key -> parseProfileAppId(key)?.let { identity ->
                         val serial = identity.userSerial ?: userManager.getSerialNumberForUser(Process.myUserHandle())
                         serial to (ComponentName.unflattenFromString(identity.component)?.packageName ?: "") in invalidated
                     } == true }
                     val collator = Collator.getInstance()
                     val application = getApplication<Application>()
+                    val iconPack = iconPackName.takeIf { it.isNotBlank() }?.let { name ->
+                        loadedIconPack?.takeIf { it.packageName == name } ?: IconPack.load(application, name)
+                    }
+                    loadedIconPack = iconPack
                     val personal = Process.myUserHandle()
                     val personalSerial = userManager.getSerialNumberForUser(personal)
                     val associatedSerials = userManager.userProfiles.mapTo(mutableSetOf(), userManager::getSerialNumberForUser)
@@ -169,7 +192,16 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
                             val id = profileAppId(component.flattenToString(), serial, personalSerial)
                             val label = info.label.toString()
                             iconCache[id]?.takeIf { it.label == label && it.available } ?: run {
-                                val icon = runCatching { info.getBadgedIcon(0) }.getOrElse { application.packageManager.defaultActivityIcon }
+                                val packIcon = iconPack?.let { pack ->
+                                    runCatching {
+                                        pack.themedIcon(component, iconDensity)
+                                            ?: pack.framedIcon(info.getIcon(iconDensity), component, iconDensity)
+                                    }.getOrNull()
+                                }?.let { themed ->
+                                    if (descriptor.isWork) runCatching { application.packageManager.getUserBadgedIcon(themed, profile) }.getOrDefault(themed)
+                                    else themed
+                                }
+                                val icon = packIcon ?: runCatching { info.getBadgedIcon(0) }.getOrElse { application.packageManager.defaultActivityIcon }
                                 AppEntry(id, label, launcherIcon(icon), component, profile, serial, descriptor.label,
                                     descriptor.isWork, available = true).also { iconCache[id] = it }
                             }
@@ -312,6 +344,8 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
         if (statePayloadInvalid) return
         if (slot !in mutable.value.dock.indices) return
         if (id != null && (isReservedFolderId(id) || mutable.value.folders.any { id in it.appIds })) return
+        // Never overwrite a folder held by the dock: that would orphan the folder's apps.
+        if (mutable.value.dock[slot]?.let(::isReservedFolderId) == true) return
         mutable.update { old -> old.copy(canUndoEdit = false,
             homeSlots = if (id == null) old.homeSlots else old.homeSlots.map { it?.takeUnless(id::equals) }.dropLastWhile { it == null },
             leadingSlots = if (id == null) old.leadingSlots else old.leadingSlots.map { it?.takeUnless(id::equals) },
@@ -336,7 +370,7 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
         val folder = old.layout.folder(id)
         if (old.apps.none { it.id == id } && folder == null) return false
         if (target is DropTarget.Folder) return folder == null && addAppToFolder(target.id, id)
-        if (folder != null && target !is DropTarget.Home) return false
+        if (folder != null && target !is DropTarget.Home && target !is DropTarget.Dock) return false
         return commitLayout(dropApp(old.layout, id, target))
     }
 
@@ -570,11 +604,10 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
                 }
                 val children = loaded.flatMapTo(mutableSetOf(), FolderEntry::appIds)
                 val folderIds = loaded.mapTo(mutableSetOf(), FolderEntry::id)
-                val rawFolderRefs = (rawSlots + rawLeadingSlots).filterNotNull().filter(::isReservedFolderId)
+                val rawFolderRefs = (rawSlots + rawLeadingSlots + loadedDock).filterNotNull().filter(::isReservedFolderId)
                 require(rawFolderRefs.all(::isFolderId))
                 require(rawFolderRefs.size == folderIds.size && rawFolderRefs.toSet() == folderIds)
-                require((rawSlots + rawLeadingSlots).none { it in children } &&
-                    loadedDock.none { it in children || (it != null && isReservedFolderId(it)) })
+                require((rawSlots + rawLeadingSlots + loadedDock).none { it in children })
             }
         } else emptyList()
         if (schema >= 8) {
@@ -584,7 +617,7 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
             }
             val leadingApps = leadingIds.filterNot(::isReservedFolderId)
             val otherApps = rawSlots.filterNotNull().filterNot(::isReservedFolderId) +
-                loadedDock.filterNotNull() + folders.flatMap(FolderEntry::appIds)
+                loadedDock.filterNotNull().filterNot(::isReservedFolderId) + folders.flatMap(FolderEntry::appIds)
             require(leadingApps.none { it in otherApps }) {
                 "An unfolded-only app shortcut appears on another surface"
             }

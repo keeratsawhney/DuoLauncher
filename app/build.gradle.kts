@@ -35,11 +35,12 @@ android {
     namespace = "com.jake.duolauncher"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.jake.duolauncher"
+        // Own app ID so this build installs beside the official Duo Launcher.
+        applicationId = "com.jake.duolauncher.plus"
         minSdk = 31
         targetSdk = 36
-        versionCode = 30
-        versionName = "0.15.0-beta01"
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0) + 1000
+        versionName = "0.15.0-plus" + (System.getenv("GITHUB_RUN_NUMBER")?.let { ".$it" } ?: "")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

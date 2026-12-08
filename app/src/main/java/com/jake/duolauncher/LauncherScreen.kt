@@ -384,7 +384,10 @@ fun LauncherScreen(
             withFrameNanos { }
             pager.scrollToPage(if (returnToLibrary) model.state.value.homePages else page.coerceIn(0, model.state.value.homePages - 1))
             if (!moved && !cancelled) {
-                if (source.target is DropTarget.Dock) { dockSlot = source.target.index; sheet = "dock" }
+                if (source.target is DropTarget.Dock) {
+                    if (source.appId?.let(::isFolderId) == true) openFolderId = source.appId
+                    else { dockSlot = source.target.index; sheet = "dock" }
+                }
                 else if (source.target is DropTarget.Widget) { widgetSlot = source.target.index; sheet = "widgetActions" }
                 else if (source.appId?.let(::isFolderId) == true) openFolderId = source.appId
                 else if (source.folderId == null) selectedId = source.appId
@@ -584,7 +587,12 @@ fun LauncherScreen(
                 Column(Modifier.padding(vertical = 8.dp).verticalScroll(dockScroll)) {
                     DockAppColumn(state.dock, previewLayout.dock, appsById, geometry.dockRowHeight,
                         dockIconSize(geometry.iconSize), drag, insertionTarget,
-                        onLaunch = onLaunchFrom, onChoose = { dockSlot = it; sheet = "dock" })
+                        onLaunch = onLaunchFrom, onChoose = { slot ->
+                            val dockFolder = state.dock.getOrNull(slot)?.takeIf(::isFolderId)
+                            if (dockFolder != null) openFolderId = dockFolder else { dockSlot = slot; sheet = "dock" }
+                        },
+                        folders = state.folders.associateBy(FolderEntry::id),
+                        onFolder = { openFolderId = it })
                 }
             }
             Column(Modifier.align(Alignment.BottomStart).width(pagerWidth).padding(start = 16.dp, bottom = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1566,6 +1574,8 @@ private fun DockAppColumn(
     target: DropTarget?,
     onLaunch: (AppEntry, android.graphics.Rect?) -> Unit,
     onChoose: (Int) -> Unit,
+    folders: Map<String, FolderEntry> = emptyMap(),
+    onFolder: (String) -> Unit = {},
 ) {
     val draggedId = drag.source?.appId
     val dockTarget = (target as? DropTarget.Dock)?.index
@@ -1591,6 +1601,7 @@ private fun DockAppColumn(
         savedDock.indices.forEach { index ->
             val cell = DropTarget.Dock(index)
             val savedApp = appsById[savedDock[index]]
+            val savedFolder = folders[savedDock[index]]
             val previewId = previewDock.getOrNull(index)
             val highlighted = drag.active && target == cell
             val gap = hiddenIndex == index
@@ -1605,10 +1616,15 @@ private fun DockAppColumn(
                 }
             }
             Box(Modifier.fillMaxWidth().height(rowHeight.dp).offset(y = (rowHeight * index).dp)
-                .testTag("dock-slot-$index").dropRegion(drag, cell, savedApp?.id)
-                .semantics(mergeDescendants = true) { contentDescription = savedApp?.label ?: "Choose dock app ${index + 1}" }
+                .testTag("dock-slot-$index").dropRegion(drag, cell, savedApp?.id ?: savedFolder?.id)
+                .semantics(mergeDescendants = true) { contentDescription = savedApp?.label
+                    ?: savedFolder?.let { "Folder ${it.title}, ${it.appIds.size} apps" } ?: "Choose dock app ${index + 1}" }
                 .combinedClickable(interactionSource = interactions[index], indication = LocalIndication.current, role = Role.Button, onClick = {
-                    if (savedApp != null) onLaunch(savedApp, launchBounds[index]) else onChoose(index)
+                    when {
+                        savedApp != null -> onLaunch(savedApp, launchBounds[index])
+                        savedFolder != null -> onFolder(savedFolder.id)
+                        else -> onChoose(index)
+                    }
                 }, onLongClick = null)
                 .semantics { onLongClick("Choose dock app") { onChoose(index); true } })
         }
@@ -1618,7 +1634,9 @@ private fun DockAppColumn(
             val savedIndex = savedDock.indexOf(id)
             val previewIndex = previewDock.indexOf(id)
             val renderIndex = previewIndex.takeIf { it >= 0 } ?: savedIndex.takeIf { it >= 0 } ?: return@forEach
-            val app = appsById[id] ?: return@forEach
+            val app = appsById[id]
+            val folder = folders[id]
+            if (app == null && folder == null) return@forEach
             key(id) {
                 val animatedOffset by animateIntOffsetAsState(
                     IntOffset(0, (renderIndex * rowHeightPx).roundToInt()), label = "dock insertion $id")
@@ -1629,10 +1647,29 @@ private fun DockAppColumn(
                 )
                 Box(Modifier.offset { animatedOffset }.fillMaxWidth().height(rowHeight.dp).alpha(opacity)
                     .testTag("dock-app-$id"), contentAlignment = Alignment.Center) {
-                    Image(app.icon.asImageBitmap(), null, Modifier.size(iconSize.dp).testTag("dock-icon-$id")
-                        .onGloballyPositioned { if (savedIndex >= 0) launchBounds[savedIndex].set(it.boundsInWindow().toAndroidBounds()) }
-                        .graphicsLayer { scaleX = slotScales[renderIndex]; scaleY = slotScales[renderIndex] }
-                        .clip(RoundedCornerShape(11.dp)))
+                    if (app != null) {
+                        Image(app.icon.asImageBitmap(), null, Modifier.size(iconSize.dp).testTag("dock-icon-$id")
+                            .onGloballyPositioned { if (savedIndex >= 0) launchBounds[savedIndex].set(it.boundsInWindow().toAndroidBounds()) }
+                            .graphicsLayer { scaleX = slotScales[renderIndex]; scaleY = slotScales[renderIndex] }
+                            .clip(RoundedCornerShape(11.dp)))
+                        NotificationDot(app, iconSize)
+                    } else if (folder != null) {
+                        Box(Modifier.size(iconSize.dp).testTag("dock-folder-$id")
+                            .graphicsLayer { scaleX = slotScales[renderIndex]; scaleY = slotScales[renderIndex] }
+                            .clip(RoundedCornerShape((iconSize * .24f).dp))
+                            .background(Glass.copy(alpha = .72f))
+                            .border(1.dp, Color.White.copy(alpha = .55f), RoundedCornerShape((iconSize * .24f).dp))
+                            .dropRegion(drag, DropTarget.Folder(folder.id), folderId = folder.id)) {
+                            folder.appIds.take(4).forEachIndexed { childIndex, childId ->
+                                appsById[childId]?.let { child ->
+                                    Image(child.icon.asImageBitmap(), null, Modifier.align(when (childIndex) {
+                                        0 -> Alignment.TopStart; 1 -> Alignment.TopEnd; 2 -> Alignment.BottomStart; else -> Alignment.BottomEnd
+                                    }).padding((iconSize * .07f).dp).size((iconSize * .38f).dp).clip(RoundedCornerShape(4.dp)))
+                                }
+                            }
+                        }
+                        FolderNotificationDot(folder, appsById, iconSize)
+                    }
                 }
             }
         }
@@ -1659,6 +1696,7 @@ private fun FolderTile(folder: FolderEntry, apps: Map<String, AppEntry>, size: F
                     }).padding(5.dp).size((size * .38f).dp).clip(RoundedCornerShape(6.dp)))
                 }
             }
+            FolderNotificationDot(folder, apps, size)
         }
         if (labels) Text(folder.title, color = Color.White, fontSize = 11.sp, maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
@@ -1677,8 +1715,11 @@ private fun AppTile(app: AppEntry, size: Float, labels: Boolean, modifier: Modif
             role = Role.Button, onClick = { onClick(bounds) })
         .semantics { onLongClick("App options") { onLongClick(); true } }.padding(horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Image(app.icon.asImageBitmap(), null, Modifier.size(iconSize).onGloballyPositioned { bounds.set(it.boundsInWindow().toAndroidBounds()) }
-            .graphicsLayer { scaleX = scale; scaleY = scale }.clip(RoundedCornerShape((size * .24f).dp)))
+        Box(contentAlignment = Alignment.Center) {
+            Image(app.icon.asImageBitmap(), null, Modifier.size(iconSize).onGloballyPositioned { bounds.set(it.boundsInWindow().toAndroidBounds()) }
+                .graphicsLayer { scaleX = scale; scaleY = scale }.clip(RoundedCornerShape((size * .24f).dp)))
+            NotificationDot(app, size)
+        }
         if (labels) Text(app.label, color = Color.White, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1,
             overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
             style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = .55f), Offset(0f, 1f), 3f)), modifier = Modifier.padding(top = 4.dp))
