@@ -34,6 +34,8 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 
 @Composable
 internal fun AppLibrary(
@@ -170,13 +172,13 @@ private fun AlphabetScroller(letterIndex: Map<String, Int>, ink: Color,
         Column(Modifier.width(22.dp).fillMaxHeight().padding(vertical = 4.dp)
             .onSizeChanged { height = it.height }
             .pointerInput(letters) {
-                androidx.compose.foundation.gestures.detectVerticalDragGestures(
+                detectVerticalDragGestures(
                     onDragStart = { select(it.y) },
                     onDragEnd = { active = null }, onDragCancel = { active = null },
                 ) { change, _ -> change.consume(); select(change.position.y) }
             }
             .pointerInput(letters) {
-                androidx.compose.foundation.gestures.detectTapGestures(onPress = {
+                detectTapGestures(onPress = {
                     select(it.y); tryAwaitRelease(); active = null
                 })
             }
