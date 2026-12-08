@@ -55,6 +55,9 @@ android {
     }
     buildTypes {
         getByName("release") {
+            // Google's Discover feed only connects to launchers that are system apps or
+            // debuggable. Keep R8 optimisation but mark the build debuggable so Discover works.
+            isDebuggable = true
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
