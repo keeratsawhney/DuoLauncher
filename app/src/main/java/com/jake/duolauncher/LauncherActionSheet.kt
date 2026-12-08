@@ -80,6 +80,11 @@ internal fun LauncherAppActionSheet(app: AppEntry, placed: Boolean, homePages: I
             onWidgets?.let { ActionRow(Icons.Rounded.Widgets, "Widgets", it) }
             ActionRow(Icons.Rounded.CreateNewFolder, "Create folder", onCreateFolder)
             ActionRow(Icons.Rounded.Info, "App info", onInfo)
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val removable = remember(app.id) { canUninstall(context, app) }
+            if (removable) ActionRow(Icons.Rounded.DeleteOutline, "Uninstall", {
+                requestUninstall(context, app); onClose()
+            }, Modifier.testTag("app-uninstall-${app.id}"), tint = MaterialTheme.colorScheme.error)
             if (placed) {
                 Spacer(Modifier.height(10.dp)); HorizontalDivider(); Spacer(Modifier.height(4.dp))
                 ActionRow(Icons.Rounded.RemoveCircleOutline, "Remove from Home", onAddOrRemove,
@@ -118,5 +123,22 @@ internal fun ActionRow(icon: ImageVector, label: String, onClick: () -> Unit,
             }
             Spacer(Modifier.width(14.dp)); Text(label, style = MaterialTheme.typography.bodyLarge, color = if (tint == MaterialTheme.colorScheme.error) tint else MaterialTheme.colorScheme.onSurface)
         }
+    }
+}
+
+/** Pre-installed system apps cannot be uninstalled; updated ones are left to App info. */
+internal fun canUninstall(context: android.content.Context, app: AppEntry): Boolean = app.available && runCatching {
+    val info = context.getSystemService(android.content.pm.LauncherApps::class.java)
+        .getApplicationInfo(app.packageName, 0, app.user)
+    info.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM == 0
+}.getOrDefault(false)
+
+internal fun requestUninstall(context: android.content.Context, app: AppEntry) {
+    val intent = android.content.Intent(android.content.Intent.ACTION_DELETE,
+        android.net.Uri.fromParts("package", app.packageName, null))
+        .putExtra(android.content.Intent.EXTRA_USER, app.user)
+        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }.onFailure {
+        android.widget.Toast.makeText(context, "Android couldn’t start the uninstall.", android.widget.Toast.LENGTH_SHORT).show()
     }
 }

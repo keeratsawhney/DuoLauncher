@@ -56,6 +56,7 @@ data class LauncherState(
     val labels: Boolean = true,
     val verticalStatus: Boolean = true,
     val iconPack: String = "",
+    val doubleTapLock: Boolean = false,
     val loading: Boolean = true,
     val error: String? = null,
 ) {
@@ -118,8 +119,14 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
-        mutable.update { it.copy(iconPack = iconPackPrefs.getString("package", "") ?: "") }
+        mutable.update { it.copy(iconPack = iconPackPrefs.getString("package", "") ?: "",
+            doubleTapLock = iconPackPrefs.getBoolean("double_tap_lock", false)) }
         launcherApps.registerCallback(callback); refresh()
+    }
+
+    fun setDoubleTapLock(value: Boolean) {
+        iconPackPrefs.edit().putBoolean("double_tap_lock", value).apply()
+        mutable.update { it.copy(doubleTapLock = value) }
     }
 
     fun setIconPack(packageName: String) {

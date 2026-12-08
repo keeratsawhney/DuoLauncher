@@ -31,6 +31,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun AppLibrary(
@@ -89,7 +92,13 @@ internal fun AppLibrary(
                     focusedLeadingIconColor = ink, unfocusedLeadingIconColor = ink,
                     focusedTrailingIconColor = ink, unfocusedTrailingIconColor = ink,
                 ) else OutlinedTextFieldDefaults.colors())
-            LazyColumn(Modifier.weight(1f).testTag("all-apps-list"), state = listState,
+            val showPaused = showWork && selectedProfile?.available == false
+            val letterIndex = remember(groups, showPaused) {
+                var index = (if (showPaused) 1 else 0) + (if (groups.isEmpty()) 1 else 0)
+                groups.entries.associate { (letter, entries) -> (letter to index).also { index += 1 + entries.size } }
+            }
+            Box(Modifier.weight(1f)) {
+            LazyColumn(Modifier.fillMaxSize().padding(end = if (groups.size > 1) 22.dp else 0.dp).testTag("all-apps-list"), state = listState,
                 contentPadding = PaddingValues(bottom = 12.dp)) {
                 if (showWork && selectedProfile?.available == false) item("work-paused") {
                     Column(Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -133,6 +142,55 @@ internal fun AppLibrary(
                         }
                     }
                 }
+            }
+            if (groups.size > 1) AlphabetScroller(letterIndex, ink, listState, Modifier.align(Alignment.CenterEnd))
+            }
+        }
+    }
+}
+
+/** Drag or tap along the letters to jump through All apps (issue #7). */
+@Composable
+private fun AlphabetScroller(letterIndex: Map<String, Int>, ink: Color,
+    listState: androidx.compose.foundation.lazy.LazyListState, modifier: Modifier = Modifier) {
+    val letters = letterIndex.keys.toList()
+    val scope = rememberCoroutineScope()
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    var active by remember { mutableStateOf<String?>(null) }
+    var height by remember { mutableStateOf(1) }
+    fun select(y: Float) {
+        val letter = letters[((y / height.coerceAtLeast(1)) * letters.size).toInt().coerceIn(0, letters.lastIndex)]
+        if (letter != active) {
+            active = letter
+            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+            letterIndex[letter]?.let { scope.launch { listState.scrollToItem(it) } }
+        }
+    }
+    Box(modifier.fillMaxHeight()) {
+        Column(Modifier.width(22.dp).fillMaxHeight().padding(vertical = 4.dp)
+            .onSizeChanged { height = it.height }
+            .pointerInput(letters) {
+                androidx.compose.foundation.gestures.detectVerticalDragGestures(
+                    onDragStart = { select(it.y) },
+                    onDragEnd = { active = null }, onDragCancel = { active = null },
+                ) { change, _ -> change.consume(); select(change.position.y) }
+            }
+            .pointerInput(letters) {
+                androidx.compose.foundation.gestures.detectTapGestures(onPress = {
+                    select(it.y); tryAwaitRelease(); active = null
+                })
+            }
+            .testTag("all-apps-scroller"),
+            verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) {
+            letters.forEach { letter ->
+                Text(letter, color = if (letter == active) MaterialTheme.colorScheme.primary else ink.copy(alpha = .8f),
+                    fontSize = 10.sp, fontWeight = if (letter == active) FontWeight.Bold else FontWeight.Medium)
+            }
+        }
+        active?.let { letter ->
+            Box(Modifier.align(Alignment.Center).offset(x = (-56).dp).size(56.dp)
+                .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(28.dp)), contentAlignment = Alignment.Center) {
+                Text(letter, color = MaterialTheme.colorScheme.onPrimary, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }

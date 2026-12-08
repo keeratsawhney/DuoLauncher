@@ -114,6 +114,9 @@ internal fun CustomizationSheet(state: LauncherState, initiallyWide: Boolean, mo
                     SettingsSwitch("Show app names", state.labels, model::setLabels, "label-switch")
                     SettingsSwitch("Show status at upper right", state.verticalStatus, model::setVerticalStatus, "status-switch")
                     SettingsSwitch("Search button opens Google", state.googleSearch, model::setGoogleSearch, "google-search-switch")
+                    SettingsSwitch("Double-tap empty space to lock", state.doubleTapLock, model::setDoubleTapLock, "double-tap-lock-switch")
+                    Text("Uses the same optional Accessibility service as the shade gestures.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     NotificationDotSettings()
                     Text("All apps always keeps local app search.", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)

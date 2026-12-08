@@ -1382,7 +1382,11 @@ private fun HomePagePane(
             delay(16)
         }
     }
+    val activity = androidx.activity.compose.LocalActivity.current as? MainActivity
     Box(modifier.testTag("home-page-$page")
+        .then(if (state.doubleTapLock && activity != null) Modifier.pointerInput(drag.active) {
+            detectTapGestures(onDoubleTap = { if (!drag.active) activity.lockScreen() })
+        } else Modifier)
         .semantics {
             onLongClick("Home options") {
                 if (!drag.active) onEmptyWidget(backgroundTarget)

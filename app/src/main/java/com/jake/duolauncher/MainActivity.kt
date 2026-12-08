@@ -163,6 +163,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    internal fun lockScreen() {
+        when (SystemShadeAccessibilityService.lock(this)) {
+            ShadeOpenResult.OPENED -> Unit
+            ShadeOpenResult.SERVICE_DISABLED -> showShadeSetup()
+            ShadeOpenResult.SERVICE_STARTING -> Toast.makeText(this,
+                "Gestures are starting. Double-tap again.", Toast.LENGTH_SHORT).show()
+            ShadeOpenResult.ACTION_REJECTED -> Toast.makeText(this,
+                "Android couldn’t lock the screen.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun showShadeSetup() {
         if (shadeSetupDialog?.isShowing == true) return
         ownShadeSetupExternally()
