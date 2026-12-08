@@ -80,11 +80,13 @@ internal fun Modifier.onePageGestures(
     enabled: Boolean = true,
     canStartDownwardSwipe: (Offset) -> Boolean = { true },
     onDownwardSwipe: ((ShadePanel) -> Unit)? = null,
+    onUpwardSwipe: (() -> Unit)? = null,
     onLeadingOverscroll: (() -> Unit)? = null,
 ) : Modifier {
     val currentEnabled by rememberUpdatedState(enabled)
     val currentCanStartDownwardSwipe by rememberUpdatedState(canStartDownwardSwipe)
     val currentDownwardSwipe by rememberUpdatedState(onDownwardSwipe)
+    val currentUpwardSwipe by rememberUpdatedState(onUpwardSwipe)
     val currentLeadingOverscroll by rememberUpdatedState(onLeadingOverscroll)
     return nestedScroll(limits).pointerInput(pager, limits, motion) {
         coroutineScope {
@@ -138,10 +140,16 @@ internal fun Modifier.onePageGestures(
                                     // but must not trigger a vertical system action on finger-up.
                                     val openDownward = change.pressed && distance.y > 0f && currentDownwardSwipe != null &&
                                         currentCanStartDownwardSwipe(down.position)
-                                    cancelReason = if (openDownward) "downward_action" else "vertical_axis"
+                                    // Swipe up on Home opens All apps, like most Android launchers.
+                                    val openUpward = !openDownward && change.pressed && distance.y < 0f &&
+                                        currentUpwardSwipe != null && currentCanStartDownwardSwipe(down.position)
+                                    cancelReason = if (openDownward) "downward_action" else if (openUpward) "upward_action" else "vertical_axis"
                                     if (openDownward) {
                                         change.consume()
                                         currentDownwardSwipe?.invoke(shadePanelForStart(down.position.x, size.width.toFloat()))
+                                    } else if (openUpward) {
+                                        change.consume()
+                                        currentUpwardSwipe?.invoke()
                                     }
                                     break
                                 }
@@ -194,7 +202,8 @@ internal fun Modifier.onePageGestures(
                                             val startVisualOffset = visualOffset()
                                             val targetVisualOffset = motion?.offset(target.toFloat()) ?: target * stride()
                                             val distanceToPage = targetVisualOffset - startVisualOffset
-                                            animate(0f, distanceToPage, initialVelocity = (-velocity).coerceIn(-stride() * 5f, stride() * 5f)) { value, _ ->
+                                            animate(0f, distanceToPage, initialVelocity = (-velocity).coerceIn(-stride() * 5f, stride() * 5f),
+                                                animationSpec = HomeMotion.pageSpring) { value, _ ->
                                                 // Springs can overshoot the one-page bound. Base every
                                                 // frame on the pager's actual position so a rejected delta
                                                 // cannot become a persistent settling offset.

@@ -54,7 +54,7 @@ data class LauncherState(
     val compact: LayoutPreset = LayoutPreset(),
     val expanded: LayoutPreset = LayoutPreset(),
     val labels: Boolean = true,
-    val verticalStatus: Boolean = true,
+    val verticalStatus: Boolean = false,
     val iconPack: String = "",
     val doubleTapLock: Boolean = false,
     val loading: Boolean = true,
@@ -657,7 +657,7 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
             widgetPlacements = placements, folders = folders, widgetRestores = restores,
             googleSearch = j.optBoolean("googleSearch", true),
             labels = j.optBoolean("labels", true), compact = preset("compact", LayoutPreset()),
-            expanded = preset("expanded", LayoutPreset()), verticalStatus = j.optBoolean("verticalStatus", true))
+            expanded = preset("expanded", LayoutPreset()), verticalStatus = j.optBoolean("verticalStatus", false))
     }.getOrElse {
         statePayloadInvalid = legacyRaw != null
         LauncherState(loading = false, error = "Saved Home layout could not be read; it was left unchanged.")

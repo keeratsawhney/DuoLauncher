@@ -497,6 +497,7 @@ fun LauncherScreen(
                     }
                 },
                 onDownwardSwipe = launcherActivity::openSystemShade,
+                onUpwardSwipe = { openLibrary() },
                 onLeadingOverscroll = if (firstHome == 0) onDiscover else null,
             )) {
             val pagerModifier = Modifier.fillMaxHeight().width(pagerWidth)
@@ -534,6 +535,7 @@ fun LauncherScreen(
                         libraryQuery = libraryQuery, onLibraryQuery = { libraryQuery = it },
                         onLaunch = onLaunch, onLaunchFrom = onLaunchFrom, onPinned = model::setPinned,
                         onTurnOnWork = { model.turnOnWork(it) },
+                        onSettings = { customizationPage = CustomizationPage.OVERVIEW; sheet = "settings" },
                         onActions = { selectedId = it.id }, onWidget = { widgetSlot = it; sheet = "widgetActions" },
                         onFolder = { openFolderId = it },
                         onEmptyWidget = { emptyCellIndex = it },
@@ -555,7 +557,8 @@ fun LauncherScreen(
                     } else if (page == visibleHomePages) {
                         AppLibrary(state, libraryQuery, { libraryQuery = it }, onLaunch, model::setPinned,
                             onActions = { selectedId = it.id }, modifier = Modifier.fillMaxSize().padding(start = 16.dp, top = 16.dp, bottom = bottomSpace).testTag("library-page"),
-                            drag = drag, page = visibleHomePages, onLaunchFrom = onLaunchFrom, onTurnOnWork = { model.turnOnWork(it) })
+                            drag = drag, page = visibleHomePages, onLaunchFrom = onLaunchFrom, onTurnOnWork = { model.turnOnWork(it) },
+                            onSettings = { customizationPage = CustomizationPage.OVERVIEW; sheet = "settings" })
                     } else {
                         Row(Modifier.fillMaxSize().testTag("home-surface")) {
                             HomePagePane(page, state, previewLayout.slots, previewLayout.leadingSlots, previewLayout.widgetPlacements, appsById, geometry, contentHeight,
@@ -584,7 +587,7 @@ fun LauncherScreen(
                 }.testTag("dock"),
                 shape = RoundedCornerShape(30.dp), color = Glass.copy(alpha = .32f),
                 border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = .3f))) {
-                Column(Modifier.padding(vertical = 8.dp).verticalScroll(dockScroll)) {
+                Column(Modifier.padding(vertical = 8.dp).homeReturnMotion().verticalScroll(dockScroll)) {
                     DockAppColumn(state.dock, previewLayout.dock, appsById, geometry.dockRowHeight,
                         dockIconSize(geometry.iconSize), drag, insertionTarget,
                         onLaunch = onLaunchFrom, onChoose = { slot ->
@@ -1226,6 +1229,7 @@ private fun ExpandedWorkspace(
     onLaunchFrom: (AppEntry, android.graphics.Rect?) -> Unit,
     onPinned: (String, Boolean) -> Unit,
     onTurnOnWork: (Long) -> Unit,
+    onSettings: () -> Unit = {},
     onActions: (AppEntry) -> Unit,
     onWidget: (Int) -> Unit,
     onFolder: (String) -> Unit,
@@ -1331,7 +1335,8 @@ private fun ExpandedWorkspace(
                         onActions = onActions,
                         modifier = Modifier.fillMaxSize().padding(start = 16.dp, top = 16.dp, bottom = bottomSpace)
                             .testTag("library-page"),
-                        drag = drag, page = visibleHomePages, onLaunchFrom = onLaunchFrom, onTurnOnWork = onTurnOnWork)
+                        drag = drag, page = visibleHomePages, onLaunchFrom = onLaunchFrom, onTurnOnWork = onTurnOnWork,
+                        onSettings = onSettings)
                 }
             }
         }
@@ -1402,7 +1407,7 @@ private fun HomePagePane(
                     if (!drag.active) onEmptyWidget(backgroundTarget)
                 })
             })
-        Column(Modifier.offset(x = 16.dp).width(geometry.gridWidth.dp).fillMaxHeight()
+        Column(Modifier.offset(x = 16.dp).width(geometry.gridWidth.dp).fillMaxHeight().homeReturnMotion()
             .verticalScroll(homeScroll).padding(top = geometry.contentTop.dp, bottom = 8.dp)) {
             SharedHomeGrid(page, state.homeSlots, state.leadingSlots, previewSlots, previewLeadingSlots, previewWidgetPlacements,
                 appsById, geometry, state.labels, widgets, drag, target,
@@ -1527,7 +1532,7 @@ private fun SharedHomeGrid(
                 )
                 Box(Modifier.offset { animatedOffset }.width(cellWidth).height(rowHeight.dp)
                     .alpha(opacity).testTag("home-app-$id"), contentAlignment = Alignment.TopCenter) {
-                    if (visible) AppTile(app, iconSize, labels,
+                    if (visible) AppTile(app, iconSize, labels, Modifier.jiggle(drag.active && drag.moved, id.hashCode()),
                         onClick = { onLaunch(app, it) }, onLongClick = { onActions(app) })
                 }
             }
@@ -1596,7 +1601,7 @@ private fun DockAppColumn(
     val interactions = remember(savedDock.size) { List(savedDock.size) { MutableInteractionSource() } }
     val slotScales = savedDock.indices.map { index ->
         val pressed by interactions[index].collectIsPressedAsState()
-        val scale by animateFloatAsState(if (pressed) .92f else 1f, label = "dock press $index")
+        val scale by animateFloatAsState(if (pressed) .88f else 1f, HomeMotion.pressSpring, label = "dock press $index")
         scale
     }
     val density = LocalDensity.current
@@ -1711,7 +1716,7 @@ private fun FolderTile(folder: FolderEntry, apps: Map<String, AppEntry>, size: F
 private fun AppTile(app: AppEntry, size: Float, labels: Boolean, modifier: Modifier = Modifier, onClick: (android.graphics.Rect) -> Unit, onLongClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) .92f else 1f, label = "app press")
+    val scale by animateFloatAsState(if (pressed) .88f else 1f, HomeMotion.pressSpring, label = "app press")
     val iconSize by animateDpAsState(size.dp, label = "icon size")
     val bounds = remember { android.graphics.Rect() }
     Column(modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) { contentDescription = app.label }

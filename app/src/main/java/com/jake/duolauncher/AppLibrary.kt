@@ -45,6 +45,7 @@ internal fun AppLibrary(
     drag: HomeDragState? = null, page: Int? = null,
     onLaunchFrom: (AppEntry, android.graphics.Rect?) -> Unit = { app, _ -> onLaunch(app) },
     onTurnOnWork: (Long) -> Unit = {},
+    onSettings: (() -> Unit)? = null,
 ) {
     val glass = !editing
     val palette = LocalDuoPalette.current
@@ -77,6 +78,9 @@ internal fun AppLibrary(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (editing) "Choose home apps" else "All apps", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Medium)
                 Text(if (editing) "${pinned.size} pinned" else "${visibleApps.size}", color = ink, fontSize = 12.sp)
+                if (!editing && onSettings != null) IconButton(onClick = onSettings, Modifier.testTag("library-settings")) {
+                    Icon(Icons.Rounded.Settings, "Launcher settings", tint = ink)
+                }
             }
             if (hasWork) Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = !showWork, onClick = { showWork = false }, label = { Text("Personal") })
